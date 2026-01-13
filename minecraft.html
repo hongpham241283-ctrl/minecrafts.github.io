@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Minecraft Web Multi-Platform</title>
+    <style>
+        :root { --ui-bg: rgba(0, 0, 0, 0.6); }
+        body { margin: 0; overflow: hidden; touch-action: none; user-select: none; background: #87ceeb; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        
+        /* Giao diện Menu Bắt đầu */
+        #overlay {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.8);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 1000; color: white; text-align: center;
+        }
+        .play-btn {
+            padding: 15px 40px; font-size: 24px; background: #3cb043; color: white;
+            border: none; border-radius: 5px; cursor: pointer; font-weight: bold; margin-top: 20px;
+        }
+
+        /* Crosshair */
+        #crosshair {
+            position: fixed; top: 50%; left: 50%; width: 16px; height: 16px;
+            border: 2px solid white; transform: translate(-50%, -50%);
+            border-radius: 50%; pointer-events: none; z-index: 10;
+        }
+
+        /* Mobile Controls */
+        .mobile-controls {
+            position: fixed; bottom: 30px; width: 100%; display: flex;
+            justify-content: space-between; padding: 0 30px; box-sizing: border-box;
+            pointer-events: none; z-index: 20;
+        }
+        .btn {
+            width: 60px; height: 60px; background: var(--ui-bg); border: 2px solid rgba(255,255,255,0.3);
+            border-radius: 12px; display: flex; align-items: center; justify-content: center;
+            color: white; font-size: 20px; pointer-events: auto; backdrop-filter: blur(4px);
+        }
+        .d-pad { display: grid; grid-template-columns: repeat(3, 60px); gap: 10px; }
+        @media (min-width: 1024px) { .mobile-controls { display: none; } }
+
+        /* Inventory / Hotbar */
+        #hotbar {
+            position: fixed; bottom: 15px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 6px; background: var(--ui-bg); padding: 6px;
+            border-radius: 8px; pointer-events: auto; z-index: 30; border: 1px solid #444;
+        }
+        .slot {
+            width: 40px; height: 40px; border: 2px solid #555; display: flex;
+            align-items: center; justify-content: center; color: white;
+            font-size: 12px; font-weight: bold; border-radius: 4px;
+        }
+        .slot.active { border-color: #fff; background: rgba(255,255,255,0.3); transform: scale(1.1); }
+
+        /* Death Screen */
+        #death-screen {
+            position: fixed; inset: 0; background: rgba(150, 0, 0, 0.9);
+            display: none; flex-direction: column; align-items: center; justify-content: center;
+            color: white; z-index: 1001;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="overlay">
+        <h1>MINECRAFT WEB</h1>
+        <p>Máy tính: WASD + Chuột | Điện thoại: Nút + Vuốt</p>
+        <button class="play-btn" onclick="startGame()">BẮT ĐẦU CHƠI</button>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="hotbar"></div>
+
+    <div class="mobile-controls">
+        <div class="d-pad">
+            <div></div><div class="btn" id="btn-w">▲</div><div></div>
+            <div class="btn" id="btn-a">◀</div><div class="btn" id="btn-s">▼</div><div class="btn" id="btn-d">▶</div>
+        </div>
+        <div class="btn" id="btn-jump" style="width: 80px; height: 80px; border-radius: 50%;">NHẢY</div>
+    </div>
+
+    <div id="death-screen">
+        <h1>BẠN ĐÃ RƠI VÀO HƯ VÔ</h1>
+        <button class="play-btn" onclick="respawn()">HỒI SINH</button>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.155.0/build/three.min.js"></script>
+
+    <script>
+        /* ===== KHỞI TẠO BIẾN TOÀN CỤC ===== */
+        let scene, camera, renderer, blocks = [], keys = {};
+        let player = { pos: new THREE.Vector3(0, 15, 0), vel: new THREE.Vector3(), onGround: false };
+        let yaw = 0, pitch = 0;
+        const mats = {
+            grass: 0x3cb043, dirt: 0x8b4513, stone: 0x888888, sand: 0xEED38A, 
+            wood: 0x6e4a2e, leaf: 0x2e8b57, glass: 0xadebff, brick: 0x994444, bedrock: 0x222222
+        };
+        const blockTypes = Object.keys(mats);
+        let currentType = 'grass';
+
+        /* ===== KHỞI CHẠY GAME ===== */
+        function startGame() {
+            document.getElementById('overlay').style.display = 'none';
+            if(window.innerWidth > 1024) document.body.requestPointerLock();
+            init();
+            animate();
+        }
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87ceeb);
+            scene.fog = new THREE.Fog(0x87ceeb, 10, 50);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: false });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.body.appendChild(renderer.domElement);
+
+            scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.2));
+            
+            // Tạo Hotbar UI
+            const hotbar = document.getElementById('hotbar');
+            blockTypes.forEach((type, i) => {
+                const slot = document.createElement('div');
+                slot.className = `slot ${type === currentType ? 'active' : ''}`;
+                slot.style.background = '#' + mats[type].toString(16).padStart(6,'0');
+                slot.onclick = () => selectBlock(type);
+                hotbar.appendChild(slot);
+            });
+
+            generateTerrain();
+            setupControls();
+        }
+
+        /* ===== ĐỊA HÌNH ===== */
+        const geo = new THREE.BoxGeometry(1, 1, 1);
+        function addBlock(x, y, z, type) {
+            const m = new THREE.MeshLambertMaterial({ 
+                color: mats[type], 
+                transparent: type === 'glass', 
+                opacity: type === 'glass' ? 0.6 : 1 
+            });
+            const b = new THREE.Mesh(geo, m);
+            b.position.set(x, y, z);
+            b.userData.type = type;
+            scene.add(b);
+            blocks.push(b);
+        }
+
+        function generateTerrain() {
+            const size = 16;
+            for(let x = -size; x < size; x++) {
+                for(let z = -size; z < size; z++) {
+                    let h = Math.floor(Math.sin(x*0.2) * 2 + Math.cos(z*0.2) * 2);
+                    for(let y = -2; y <= h; y++) {
+                        let type = (y === h) ? "grass" : (y > h-2 ? "dirt" : "stone");
+                        addBlock(x, y, z, type);
+                    }
+                    if(Math.random() < 0.02) { // Cây
+                        for(let i=1; i<4; i++) addBlock(x, h+i, z, "wood");
+                        addBlock(x, h+4, z, "leaf");
+                    }
+                }
+            }
+        }
+
+        /* ===== ĐIỀU KHIỂN & TƯƠNG TÁC ===== */
+        function setupControls() {
+            // PC
+            window.onkeydown = e => { 
+                keys[e.key.toLowerCase()] = true; 
+                if(e.key >= '1' && e.key <= '9') selectBlock(blockTypes[e.key-1]);
+            };
+            window.onkeyup = e => keys[e.key.toLowerCase()] = false;
+            window.onmousemove = e => {
+                if(document.pointerLockElement) {
+                    yaw -= e.movementX * 0.002; pitch -= e.movementY * 0.002;
+                    pitch = Math.max(-1.5, Math.min(1.5, pitch));
+                }
+            };
+            window.onmousedown = e => {
+                if(document.pointerLockElement) performAction(e.button);
+            };
+
+            // Mobile Buttons
+            const btn = (id, k) => {
+                const el = document.getElementById(id);
+                el.ontouchstart = (e) => { e.preventDefault(); keys[k] = true; };
+                el.ontouchend = () => keys[k] = false;
+            };
+            btn('btn-w','w'); btn('btn-a','a'); btn('btn-s','s'); btn('btn-d','d'); btn('btn-jump',' ');
+
+            // Mobile Touch Look/Action
+            let lastT, moveFlag = false, longTouch;
+            window.ontouchstart = (e) => {
+                if(e.target.closest('.btn, #hotbar')) return;
+                lastT = e.touches[0]; moveFlag = false;
+                longTouch = setTimeout(() => { performAction(0); moveFlag = true; }, 500);
+            };
+            window.ontouchmove = (e) => {
+                const t = e.touches[0];
+                const dx = t.pageX - lastT.pageX;
+                const dy = t.pageY - lastT.pageY;
+                yaw -= dx * 0.006; pitch -= dy * 0.006;
+                pitch = Math.max(-1.5, Math.min(1.5, pitch));
+                lastT = t; moveFlag = true;
+                clearTimeout(longTouch);
+            };
+            window.ontouchend = () => { if(!moveFlag) performAction(2); clearTimeout(longTouch); };
+        }
+
+        function selectBlock(type) {
+            currentType = type;
+            document.querySelectorAll('.slot').forEach((s, i) => {
+                s.classList.toggle('active', blockTypes[i] === type);
+            });
+        }
+
+        const ray = new THREE.Raycaster();
+        function performAction(btn) {
+            ray.setFromCamera({x:0, y:0}, camera);
+            const hits = ray.intersectObjects(blocks);
+            if(hits.length > 0) {
+                const hit = hits[0];
+                if(btn === 0) { // Break
+                    if(hit.object.userData.type === 'bedrock') return;
+                    scene.remove(hit.object);
+                    blocks = blocks.filter(b => b !== hit.object);
+                } else { // Place
+                    const p = hit.object.position.clone().add(hit.face.normal);
+                    if(Math.abs(p.x-player.pos.x)<0.7 && Math.abs(p.z-player.pos.z)<0.7 && Math.abs(p.y-player.pos.y)<1.3) player.pos.y = p.y + 1.4;
+                    addBlock(p.x, p.y, p.z, currentType);
+                }
+            }
+        }
+
+        /* ===== VÒNG LẶP CHÍNH ===== */
+        function collide(pos) {
+            for(let i=0; i<blocks.length; i++) {
+                const b = blocks[i];
+                if(Math.abs(pos.x-b.position.x)<0.7 && Math.abs(pos.y-b.position.y)<1.2 && Math.abs(pos.z-b.position.z)<0.7) return true;
+            }
+            return false;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(player.pos.y < -20) { document.getElementById('death-screen').style.display = 'flex'; return; }
+
+            camera.rotation.order = "YXZ";
+            camera.rotation.y = yaw; camera.rotation.x = pitch;
+
+            let dir = new THREE.Vector3();
+            camera.getWorldDirection(dir); dir.y = 0; dir.normalize();
+            let right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0,1,0));
+
+            let move = new THREE.Vector3();
+            if(keys.w) move.add(dir); if(keys.s) move.add(dir.clone().negate());
+            if(keys.a) move.add(right.clone().negate()); if(keys.d) move.add(right);
+
+            if(move.length() > 0) {
+                move.normalize().multiplyScalar(0.12);
+                let nX = player.pos.clone(); nX.x += move.x;
+                if(!collide(new THREE.Vector3(nX.x, player.pos.y, player.pos.z))) player.pos.x = nX.x;
+                let nZ = player.pos.clone(); nZ.z += move.z;
+                if(!collide(new THREE.Vector3(player.pos.x, player.pos.y, nZ.z))) player.pos.z = nZ.z;
+            }
+
+            player.vel.y -= 0.01;
+            if(keys[' '] && player.onGround) player.vel.y = 0.18;
+            player.pos.y += player.vel.y;
+            if(collide(player.pos)) {
+                player.onGround = player.vel.y < 0;
+                player.pos.y -= player.vel.y; player.vel.y = 0;
+            } else player.onGround = false;
+
+            camera.position.set(player.pos.x, player.pos.y + 0.6, player.pos.z);
+            renderer.render(scene, camera);
+        }
+
+        function respawn() {
+            player.pos.set(0, 15, 0); player.vel.set(0,0,0);
+            document.getElementById('death-screen').style.display = 'none';
+        }
+
+        window.onresize = () => {
+            camera.aspect = window.innerWidth/window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        };
+    </script>
+</body>
+</html>
